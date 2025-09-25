@@ -1,0 +1,160 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:15-alpine
+    container_name: monorepo-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: monorepo_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_INITDB_ARGS: "--encoding=UTF-8 --lc-collate=C --lc-ctype=C"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-db.sql:/docker-entrypoint-initdb.d/init-db.sql:ro
+    networks:
+      - monorepo-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d monorepo_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Redis for caching (optional but useful)
+  redis:
+    image: redis:7-alpine
+    container_name: monorepo-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - monorepo-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # NestJS API
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: monorepo-api
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USERNAME: postgres
+      DB_PASSWORD: password
+      DB_DATABASE: monorepo_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - monorepo-network
+    volumes:
+      - ./apps/api:/app/apps/api
+      - /app/node_modules
+      - /app/packages
+
+  # React Router Frontend
+  frontend:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile
+    container_name: monorepo-frontend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 5173
+      API_URL: http://api:3000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+    networks:
+      - monorepo-network
+    volumes:
+      - ./apps/frontend:/app/apps/frontend
+      - /app/node_modules
+      - /app/packages
+
+  # Development API (with hot reload)
+  api-dev:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile.dev
+    container_name: monorepo-api-dev
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 3000
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USERNAME: postgres
+      DB_PASSWORD: password
+      DB_DATABASE: monorepo_db
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    ports:
+      - "3001:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - monorepo-network
+    volumes:
+      - .:/app
+      - /app/node_modules
+    profiles:
+      - dev
+
+  # Development Frontend (with hot reload)
+  frontend-dev:
+    build:
+      context: .
+      dockerfile: apps/frontend/Dockerfile.dev
+    container_name: monorepo-frontend-dev
+    restart: unless-stopped
+    environment:
+      NODE_ENV: development
+      PORT: 5173
+      API_URL: http://api-dev:3000
+    ports:
+      - "5174:5173"
+    depends_on:
+      - api-dev
+    networks:
+      - monorepo-network
+    volumes:
+      - .:/app
+      - /app/node_modules
+    profiles:
+      - dev
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+
+networks:
+  monorepo-network:
+    driver: bridge

@@ -1,0 +1,33 @@
+# Development Dockerfile for NestJS API
+FROM node:18-alpine
+
+# Install pnpm
+RUN npm install -g pnpm@8
+
+# Set working directory
+WORKDIR /app
+
+# Copy package files
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+COPY packages/shared/package.json ./packages/shared/
+COPY packages/utils/package.json ./packages/utils/
+COPY apps/api/package.json ./apps/api/
+
+# Install all dependencies (including dev dependencies)
+RUN pnpm install
+
+# Copy source code
+COPY packages/shared ./packages/shared
+COPY packages/utils ./packages/utils
+COPY apps/api ./apps/api
+COPY tsconfig.json ./
+
+# Build shared packages
+RUN pnpm --filter @monorepo/shared build
+RUN pnpm --filter @monorepo/utils build
+
+# Expose port
+EXPOSE 3000
+
+# Start the application in development mode with hot reload
+CMD ["pnpm", "--filter", "@monorepo/api", "start:dev"]
